@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>...</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#000; overflow:hidden; }
+canvas { display:block; }
+#blood {
+  position:fixed; inset:0; pointer-events:none; z-index:6;
+  background: radial-gradient(ellipse at center, transparent 30%, rgba(80,0,0,0.7) 100%);
+  opacity:0; transition: opacity 4s;
+}
+#msg {
+  position:fixed; bottom:12%; left:50%; transform:translateX(-50%);
+  z-index:7; pointer-events:none; color:rgba(255,255,255,0);
+  font:italic 1.2rem 'Georgia',serif; letter-spacing:0.15em;
+  text-shadow:0 0 20px rgba(255,0,0,1); transition:color 0.3s;
+  white-space:nowrap;
+}
+#side {
+  position:fixed; top:38%; z-index:7; pointer-events:none;
+  color:rgba(255,255,255,0); font:italic 1rem 'Georgia',serif;
+  transition:color 0.2s; text-shadow:0 0 20px #f00;
+}
+#overlay {
+  position:fixed; inset:0; z-index:20; background:#000;
+  display:flex; align-items:center; justify-content:center;
+  flex-direction:column; gap:2rem;
+}
+#overlay h1 { color:#888; font:300 3rem monospace; letter-spacing:1rem; animation:flk 5s infinite; }
+#overlay p  { color:#333; font:0.75rem monospace; letter-spacing:0.4rem; text-transform:uppercase; }
+#btn { background:none; border:1px solid #444; color:#666; padding:0.8rem 2.5rem;
+       font:0.8rem monospace; letter-spacing:0.4rem; cursor:pointer; text-transform:uppercase; }
+#btn:hover { border-color:#888; color:#aaa; }
+@keyframes flk { 0%,100%{opacity:1}93%{opacity:1}94%{opacity:0.2}95%{opacity:1}98%{opacity:0.5}99%{opacity:1} }
+#static { position:fixed;inset:0;z-index:8;pointer-events:none;opacity:0; background-color:#fff; mix-blend-mode:screen; }
+#hint { position:fixed; top:16px; left:50%; transform:translateX(-50%);
+  color:#444; font:0.65rem monospace; letter-spacing:0.3rem; z-index:9; pointer-events:none;
+  transition: opacity 3s; }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="blood"></div>
+<div id="msg"></div>
+<div id="side"></div>
+<div id="static"></div>
+<div id="hint">WASD · muoviti &nbsp;&nbsp; A/D · ruota</div>
+
+<div id="overlay">
+  <h1>...</h1>
+  <p>non c'è uscita</p>
+  <button id="btn" onclick="start()">entra</button>
+</div>
+
+<script>
+// ════════════════════════════════════════════
+//  MAP  (Shining-style long hallways)
+// ════════════════════════════════════════════
+const MAP_W = 20, MAP_H = 20;
+const MAP = [
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,1,0,1,1,0,1,0,1,1,0,1,1,1,1,0,1],
+  [1,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0,1],
+  [1,0,1,0,1,1,0,1,1,1,1,0,1,1,1,0,0,1,0,1],
+  [1,0,0,0,1,0,0,0,0,0,1,0,0,0,1,0,1,0,0,1],
+  [1,1,1,0,1,0,1,1,1,0,1,1,1,0,1,0,1,1,0,1],
+  [1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1,0,1],
+  [1,0,1,1,1,1,1,0,1,1,1,0,1,1,1,1,0,1,0,1],
+  [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+  [1,1,1,1,0,1,1,1,1,0,1,0,1,1,1,1,0,1,1,1],
+  [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,1],
+  [1,0,1,1,1,1,0,0,1,1,1,1,1,1,0,1,1,1,0,1],
+  [1,0,0,0,0,1,0,1,0,0,0,0,0,1,0,0,0,1,0,1],
+  [1,1,1,1,0,1,0,1,0,1,1,1,0,1,1,1,0,1,0,1],
+  [1,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,0,1,1,1,1,1,0,1,1,1,1,1,1,1,0,1],
+  [1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1],
+  [1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+
+// ════════════════════════════════════════════
+//  PLAYER
+// ════════════════════════════════════════════
+const P = { x:1.5, y:1.5, angle:0, bobT:0, bobY:0, dread:0, tremor:0, breathT:0 };
+
+// ════════════════════════════════════════════
+//  CANVAS
+// ════════════════════════════════════════════
+const cv = document.getElementById('c');
+const cx = cv.getContext('2d');
+let W, H;
+function resize(){ W = cv.width = innerWidth; H = cv.height = innerHeight; }
+resize();
+window.addEventListener('resize', resize);
+
+// ════════════════════════════════════════════
+//  INPUT
+// ════════════════════════════════════════════
+const K = {};
+window.addEventListener('keydown', e => {
+  K[e.code] = true;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { K[e.code] = false; });
+
+// ════════════════════════════════════════════
+//  RAYCASTER  (DDA — returns corrected dist)
+// ════════════════════════════════════════════
+const FOV  = Math.PI / 2.2;
+const COLS = 320;   // ray columns
+const MAXD = 16;
+
+function solid(mx, my){
+  if(mx<0||mx>=MAP_W||my<0||my>=MAP_H) return true;
+  return MAP[my][mx] === 1;
+}
+
+function cast(rayAngle){
+  const cos = Math.cos(rayAngle) || 1e-9;
+  const sin = Math.sin(rayAngle) || 1e-9;
+  let mx = Math.floor(P.x), my = Math.floor(P.y);
+  const ddx = Math.abs(1/cos), ddy = Math.abs(1/sin);
+  let stepX, stepY, sdx, sdy;
+  if(cos<0){ stepX=-1; sdx=(P.x-mx)*ddx; } else { stepX=1; sdx=(mx+1-P.x)*ddx; }
+  if(sin<0){ stepY=-1; sdy=(P.y-my)*ddy; } else { stepY=1; sdy=(my+1-P.y)*ddy; }
+  let side=0, hit=false, dist=MAXD;
+  for(let i=0; i<64; i++){
+    if(sdx < sdy){ sdx+=ddx; mx+=stepX; side=0; } else { sdy+=ddy; my+=stepY; side=1; }
+    if(solid(mx,my)){ hit=true; break; }
+  }
+  if(hit){
+    dist = side===0 ? (mx-P.x+(1-stepX)/2)/cos : (my-P.y+(1-stepY)/2)/sin;
+    dist = Math.abs(dist);
+  }
+  // wallX: fractional hit position for texture
+  const wx = side===0 ? P.y+dist*sin : P.x+dist*cos;
+  const wallX = wx - Math.floor(wx);
+  return { dist, side, wallX };
+}
+
+// ════════════════════════════════════════════
+//  COLORS  (Shining palette)
+// ════════════════════════════════════════════
+// Wall: warm cream/tan like Overlook hotel
+// Floor: dark red geometric carpet
+// Ceiling: off-white / pale yellow
+
+function wallColor(dist, side, wallX, dread){
+  const now = Date.now();
+  const b = Math.max(0.18, 1.0 - dist / MAXD);
+  const s = side===1 ? 0.68 : 1.0;
+  // Subtle warm light flicker
+  const flick = 1.0 - 0.035*Math.sin(now*0.0018 + wallX*7) - 0.018*Math.sin(now*0.006);
+  const f = b * s * flick;
+
+  // Vertical stripe wallpaper (Shining-style)
+  const stripePos = (wallX * 16) % 1.0;
+  const isStripe = stripePos < 0.12 || (stripePos > 0.5 && stripePos < 0.62);
+  const stripeMult = isStripe ? 0.78 : 1.0;
+
+  // Warm tan/ochre base — classic Overlook corridors
+  const r  = Math.floor((195 - dist*5) * f * stripeMult);
+  const g  = Math.floor((162 - dist*7) * f * stripeMult);
+  const bl = Math.floor((110 - dist*6) * f * stripeMult);
+
+  // Dread shifts to sickly red-amber
+  return `rgb(${Math.min(255, r + Math.floor(dread*38))},${Math.max(0, g - Math.floor(dread*32))},${Math.max(0, bl - Math.floor(dread*32))})`;
+}
+
+function floorColor(screenY, halfH, dist, dread){
+  const row = screenY - halfH;
+  const t = row / (H - halfH);
+  const b = Math.max(0.07, t * 0.9 + 0.1);
+  // Hex-carpet approximation using screenY modulo for pattern
+  const rowDist = (H * 0.42) / (row + 0.001);
+  const floorX = P.x + rowDist * Math.cos(P.angle);
+  const floorY = P.y + rowDist * Math.sin(P.angle);
+  const checker = (Math.floor(floorX*2) + Math.floor(floorY*2)) % 2 === 0;
+  const base_r = checker ? 90 : 70;
+  return `rgb(${Math.floor((base_r+dread*18)*b)},${Math.floor(10*b)},${Math.floor(10*b)})`;
+}
+
+function ceilColor(screenY, halfH, dread){
+  const t = screenY / halfH;
+  const b = Math.max(0.18, t * 0.65 + 0.35);
+  // Overlook Hotel ivory ceiling
+  const r = Math.floor(230 * b);
+  const g = Math.floor(212 * b);
+  const bl= Math.floor(180 * b);
+  return `rgb(${Math.min(255,r)},${Math.max(0,g-Math.floor(dread*18))},${Math.max(0,bl-Math.floor(dread*38))})`;
+}
+
+
+// ════════════════════════════════════════════
+//  REALISTIC WALL TEXTURE (procedural plaster)
+// ════════════════════════════════════════════
+function realisticWallColor(dist, side, wallX, dread){
+  const baseLight = Math.max(0.2, 1.2 - dist / MAXD);
+  const shade = side===1 ? 0.75 : 1.0;
+  const noise = (Math.sin(wallX*80) + Math.sin(wallX*45)) * 0.5;
+  const grain = (noise * 15);
+
+  const r = 185 + grain - dist*4 + dread*25;
+  const g = 170 + grain - dist*6 - dread*20;
+  const b = 150 + grain - dist*5 - dread*30;
+
+  return `rgb(${Math.floor(r*baseLight*shade)},${Math.floor(g*baseLight*shade)},${Math.floor(b*baseLight*shade)})`;
+}
+
+// ════════════════════════════════════════════
+//  RENDER
+// ════════════════════════════════════════════
+function render(){
+  const halfH = (H/2) + P.bobY;
+  const d     = P.dread;
+  const colW  = Math.ceil(W / COLS);
+
+  // Draw ceiling row-by-row
+  for(let y=0; y<halfH; y+=2){
+    cx.fillStyle = ceilColor(y, halfH, d);
+    cx.fillRect(0, y, W, 2);
+  }
+
+  // Ceiling light fixtures — glowing panels at regular intervals
+  const lightFlick = 0.92 + Math.sin(Date.now()*0.0015)*0.06 + (d>0.5?Math.sin(Date.now()*0.021)*0.04*d:0);
+  const lightY = halfH * 0.82;
+  const lightH = halfH * 0.06;
+  // Project light positions based on player position
+  for(let li=-2; li<=3; li++){
+    // Lights appear every 2 units along the corridor ahead
+    const lightDist = 2*li - (P.y % 2); // rough approximation
+    if(lightDist > 0.5 && lightDist < MAXD){
+      const projH = (H / lightDist) * 0.12;
+      const projY = halfH - projH/2 - H/(lightDist)*0.3;
+      const projW = W * 0.15 / lightDist;
+      const alpha = Math.min(0.9, (1-lightDist/MAXD)*1.5) * lightFlick;
+      if(alpha > 0.05 && projW > 2){
+        // Light glow
+        const lg = cx.createRadialGradient(W/2, projY+projH/2, 0, W/2, projY+projH/2, projW*2);
+        lg.addColorStop(0, `rgba(255,248,220,${alpha*0.4})`);
+        lg.addColorStop(1, 'rgba(255,248,200,0)');
+        cx.fillStyle = lg;
+        cx.fillRect(W/2-projW*2, projY-projH, projW*4, projH*4);
+        // Fixture itself
+        cx.fillStyle = `rgba(255,252,230,${alpha*0.85})`;
+        cx.fillRect(W/2-projW/2, projY, projW, projH);
+      }
+    }
+  }
+
+  // Draw floor row-by-row
+  for(let y=Math.floor(halfH); y<H; y+=2){
+    cx.fillStyle = floorColor(y, halfH, 0, d);
+    cx.fillRect(0, y, W, 2);
+  }
+
+  // Draw walls column by column
+  for(let i=0; i<COLS; i++){
+    const angle = P.angle - FOV/2 + (i/COLS)*FOV;
+    const { dist, side, wallX } = cast(angle);
+    const wallH    = Math.min(H * 3, (H / dist) * 0.85);
+    const wallTop  = halfH - wallH/2;
+
+    cx.fillStyle = realisticWallColor(dist, side, wallX, d);
+    cx.fillRect(i*colW, wallTop, colW+1, wallH);
+
+    // Baseboard strip (darker)
+    const baseH = Math.max(3, wallH * 0.07);
+    const bright = Math.max(0.1, 1-dist/MAXD);
+    cx.fillStyle = `rgba(0,0,0,${0.55*bright})`;
+    cx.fillRect(i*colW, wallTop+wallH-baseH, colW+1, baseH+1);
+    // Crown molding strip
+    cx.fillStyle = `rgba(0,0,0,${0.4*bright})`;
+    cx.fillRect(i*colW, wallTop, colW+1, baseH*0.6);
+
+    // Carpet border line on floor
+    if(dist < 4){
+      cx.fillStyle = `rgba(120,30,30,${(1-dist/4)*0.3*bright})`;
+      cx.fillRect(i*colW, wallTop+wallH, colW+1, Math.max(1,H*0.02));
+    }
+  }
+
+  // Hands
+  drawHands();
+
+  
+  // Film grain overlay
+  for(let i=0;i<400;i++){
+    const x=Math.random()*W;
+    const y=Math.random()*H;
+    cx.fillStyle='rgba(255,255,255,0.02)';
+    cx.fillRect(x,y,1,1);
+  }
+
+  // Vignette (subtle at start, heavy with dread)
+  const vig = cx.createRadialGradient(W/2, H/2, H*0.2, W/2, H/2, H*0.9);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, `rgba(0,0,0,${0.25 + d*0.5})`);
+  cx.fillStyle = vig;
+  cx.fillRect(0,0,W,H);
+
+  // Dread red creep from edges
+  if(d > 0.35){
+    const edgeRed = cx.createRadialGradient(W/2,H/2,H*0.35,W/2,H/2,H*0.9);
+    edgeRed.addColorStop(0,'rgba(0,0,0,0)');
+    edgeRed.addColorStop(1,`rgba(100,0,0,${(d-0.35)*0.6})`);
+    cx.fillStyle=edgeRed; cx.fillRect(0,0,W,H);
+  }
+}
+
+// ════════════════════════════════════════════
+//  HANDS  (Doom-style, front view)
+// ════════════════════════════════════════════
+function drawHands(){
+  const d=P.dread, tr=P.tremor;
+  const t=Date.now()*0.001;
+  const swX = Math.sin(P.breathT*0.35)*(1.5+d*6) + tr*7;
+  const swY = Math.cos(P.breathT*0.28)*(1+d*3)   + P.bobY;
+  const sc  = Math.min(W,H)/520;
+
+  cx.save();
+  cx.translate(W/2+swX, H*0.56+swY);
+  cx.scale(sc, sc);
+
+  const pr = Math.floor(195-d*60), pg=Math.floor(152-d*90), pb=Math.floor(130-d*85);
+  const skin = `rgb(${pr},${pg},${pb})`;
+
+  cx.save();
+  cx.translate(-190+tr*3, 52+tr*2);
+  cx.rotate(-0.13 + d*0.05*Math.sin(t*2.2));
+  drawHand(skin, d, 'L');
+  cx.restore();
+
+  cx.save();
+  cx.translate(190-tr*3, 16-tr*2);
+  cx.rotate(0.10 - d*0.05*Math.sin(t*1.85));
+  drawHand(skin, d, 'R');
+  cx.restore();
+
+  cx.restore();
+}
+
+function drawHand(skin, dread, side){
+  const f = side==='R' ? 1 : -1;
+
+  // Forearm
+  cx.fillStyle = skin;
+  cx.beginPath(); cx.roundRect(-28*f,28,56,215,[7,7,5,5]); cx.fill();
+  cx.fillStyle = 'rgba(0,0,0,0.22)';
+  cx.beginPath(); cx.roundRect(f>0?0:-28,28,28,215,[0,7,5,0]); cx.fill();
+
+  // Palm
+  cx.fillStyle = skin;
+  cx.beginPath(); cx.roundRect(-37,-50,74,92,[13,13,6,6]); cx.fill();
+  // Palm shadow top
+  cx.fillStyle='rgba(0,0,0,0.1)';
+  cx.beginPath(); cx.roundRect(-37,-50,74,30,[13,13,0,0]); cx.fill();
+  // Crease lines
+  cx.strokeStyle='rgba(0,0,0,0.12)'; cx.lineWidth=1.5;
+  cx.beginPath(); cx.moveTo(-28,-16); cx.quadraticCurveTo(0,-3,26,-16); cx.stroke();
+  cx.beginPath(); cx.moveTo(-22,6); cx.quadraticCurveTo(0,20,20,8); cx.stroke();
+
+  // Fingers
+  const fps=[-25,-8,8,23], fhs=[70,78,76,64];
+  fps.forEach((fx,i)=>{
+    cx.fillStyle=skin;
+    const top=-50-fhs[i]+70;
+    cx.beginPath(); cx.roundRect(fx-7,top,14,fhs[i],[5,5,3,3]); cx.fill();
+    // Knuckle shading
+    cx.strokeStyle='rgba(0,0,0,0.10)'; cx.lineWidth=0.9;
+    [top+fhs[i]-15, top+fhs[i]-28, top+fhs[i]-42].forEach(ky=>{
+      cx.beginPath(); cx.moveTo(fx-5,ky); cx.lineTo(fx+5,ky); cx.stroke();
+    });
+    // Nail
+    cx.fillStyle=`rgba(190,168,150,0.75)`;
+    cx.beginPath(); cx.roundRect(fx-5,top-1,10,9,[3,3,1,1]); cx.fill();
+  });
+
+  // Thumb
+  cx.save(); cx.translate(f*37,-8); cx.rotate(f*0.43);
+  cx.fillStyle=skin; cx.beginPath(); cx.roundRect(-7,-42,14,50,[6,6,4,4]); cx.fill();
+  cx.restore();
+
+  // Vein overlay at high dread
+  if(dread>0.3){
+    cx.strokeStyle=`rgba(100,15,15,${(dread-0.3)*0.55})`; cx.lineWidth=1.3;
+    cx.beginPath(); cx.moveTo(-5,82); cx.bezierCurveTo(-3,42,8,10,2,-28); cx.stroke();
+    cx.beginPath(); cx.moveTo(15,96); cx.bezierCurveTo(18,58,12,20,17,-18); cx.stroke();
+  }
+}
+
+// ════════════════════════════════════════════
+//  AUDIO
+// ════════════════════════════════════════════
+let AC, MG;
+
+function initAudio(){
+  AC=new AudioContext(); MG=AC.createGain(); MG.gain.value=1; MG.connect(AC.destination);
+  ambientDrone(); schedVoice(); schedBreath();
+}
+
+function ambientDrone(){
+  // Low hum of the Overlook
+  [[55,0.045],[58.2,0.030],[27.5,0.06],[110,0.015]].forEach(([f,g])=>{
+    const o=AC.createOscillator(), lfo=AC.createOscillator(), lg=AC.createGain(), gn=AC.createGain();
+    o.frequency.value=f; o.type='sine';
+    lfo.frequency.value=0.06+Math.random()*0.05; lg.gain.value=2.5; gn.gain.value=g;
+    lfo.connect(lg); lg.connect(o.frequency); o.connect(gn); gn.connect(MG);
+    o.start(); lfo.start();
+  });
+  // Distant hiss
+  mkNoise(999, 0.008);
+}
+
+function mkNoise(dur,vol){
+  const buf=AC.createBuffer(1,Math.floor(AC.sampleRate*dur),AC.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const s=AC.createBufferSource(), f=AC.createBiquadFilter(), g=AC.createGain();
+  s.buffer=buf; f.type='bandpass'; f.frequency.value=300; f.Q.value=0.5; g.gain.value=vol;
+  s.connect(f); f.connect(g); g.connect(MG); s.start();
+}
+
+function schedVoice(){
+  const delay=Math.max(5000,20000-P.dread*15000)+Math.random()*7000;
+  setTimeout(()=>{ triggerVoice(); schedVoice(); }, delay);
+}
+
+let lastPan=1;
+const MSGS=['...sei solo...','...non uscire...','...ti vedo...','...vieni con me...','...non c\'è via...','...sshhh...','...corri...','...ti sento respirare...','...non voltarti...','...è dietro di te...','...forever...'];
+
+function triggerVoice(){
+  lastPan*=-1;
+  const pan=lastPan*(0.5+Math.random()*0.5);
+  const pn=AC.createStereoPanner(); pn.pan.value=pan; pn.connect(MG);
+  [0,0.11,0.26,0.47,0.72,1.00,1.30].forEach((t,i)=>{
+    const o=AC.createOscillator(), g=AC.createGain(), lp=AC.createBiquadFilter();
+    o.type='sawtooth'; o.frequency.value=76+i*11+Math.random()*13;
+    lp.type='bandpass'; lp.frequency.value=560+Math.random()*460; lp.Q.value=1.4;
+    g.gain.setValueAtTime(0,AC.currentTime+t);
+    g.gain.linearRampToValueAtTime(0.08+P.dread*0.08,AC.currentTime+t+0.04);
+    g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+t+0.22);
+    o.connect(lp); lp.connect(g); g.connect(pn); o.start(AC.currentTime+t); o.stop(AC.currentTime+t+0.3);
+  });
+  const bm=AC.createOscillator(), bg=AC.createGain();
+  bm.frequency.value=33+P.dread*18;
+  bg.gain.setValueAtTime(0.4+P.dread*0.4,AC.currentTime);
+  bg.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+2);
+  bm.connect(bg); bg.connect(pn); bm.start(); bm.stop(AC.currentTime+2.5);
+
+  const sEl=document.getElementById('side'), mEl=document.getElementById('msg');
+  const target=pan<0?sEl:mEl;
+  sEl.style.left=pan<0?'4%':'auto'; sEl.style.right=pan>0?'4%':'auto';
+  target.textContent=MSGS[Math.floor(Math.random()*MSGS.length)];
+  target.style.color=`rgba(255,240,240,${0.5+P.dread*0.45})`;
+  const other=target===sEl?mEl:sEl; other.style.color='rgba(255,255,255,0)';
+  setTimeout(()=>target.style.color='rgba(255,255,255,0)',2200);
+
+  if(P.dread>0.4&&Math.random()<0.4){
+    const s=document.getElementById('static'); s.style.opacity='0.06';
+    setTimeout(()=>s.style.opacity='0', 80+Math.random()*200);
+  }
+}
+
+function schedBreath(){
+  const delay=Math.max(1500,5000-P.dread*3500)+Math.random()*800;
+  setTimeout(()=>{ playBreath(); schedBreath(); }, delay);
+}
+function playBreath(){
+  const buf=AC.createBuffer(1,Math.floor(AC.sampleRate*1.3),AC.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const s=AC.createBufferSource(), f=AC.createBiquadFilter(), g=AC.createGain();
+  s.buffer=buf; f.type='bandpass'; f.frequency.value=320+P.dread*230; f.Q.value=2.3;
+  g.gain.setValueAtTime(0,AC.currentTime);
+  g.gain.linearRampToValueAtTime(0.06+P.dread*0.12,AC.currentTime+0.22);
+  g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+1.0);
+  s.connect(f); f.connect(g); g.connect(MG); s.start();
+}
+function playStep(){
+  if(!AC) return;
+  const buf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.14),AC.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const s=AC.createBufferSource(), f=AC.createBiquadFilter(), g=AC.createGain();
+  s.buffer=buf; f.type='lowpass'; f.frequency.value=160; g.gain.value=0.1;
+  g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.12);
+  s.connect(f); f.connect(g); g.connect(MG); s.start();
+}
+
+// ════════════════════════════════════════════
+//  MOVEMENT
+// ════════════════════════════════════════════
+let stepAcc=0;
+
+function move(dt){
+  const spd=(2.6+P.dread*0.5)*dt, turn=1.9*dt;
+  let moving=false;
+  if(K['KeyA']||K['ArrowLeft'])  P.angle-=turn;
+  if(K['KeyD']||K['ArrowRight']) P.angle+=turn;
+  if(K['KeyW']||K['ArrowUp']){
+    const nx=P.x+Math.cos(P.angle)*spd, ny=P.y+Math.sin(P.angle)*spd, M=0.22;
+    if(!solid(Math.floor(nx+M),Math.floor(P.y))&&!solid(Math.floor(nx-M),Math.floor(P.y))) P.x=nx;
+    if(!solid(Math.floor(P.x),Math.floor(ny+M))&&!solid(Math.floor(P.x),Math.floor(ny-M))) P.y=ny;
+    moving=true;
+  }
+  if(K['KeyS']||K['ArrowDown']){
+    const nx=P.x-Math.cos(P.angle)*spd*0.6, ny=P.y-Math.sin(P.angle)*spd*0.6, M=0.22;
+    if(!solid(Math.floor(nx+M),Math.floor(P.y))&&!solid(Math.floor(nx-M),Math.floor(P.y))) P.x=nx;
+    if(!solid(Math.floor(P.x),Math.floor(ny+M))&&!solid(Math.floor(P.x),Math.floor(ny-M))) P.y=ny;
+    moving=true;
+  }
+  if(moving){
+    P.bobT+=dt*(4.5+P.dread*2); P.bobY=Math.sin(P.bobT)*(4+P.dread*3);
+    stepAcc+=dt; if(stepAcc>0.36-P.dread*0.07){ playStep(); stepAcc=0; }
+  } else {
+    P.bobY*=0.88;
+  }
+  P.breathT+=dt*(1+P.dread*2.3);
+  P.tremor=P.dread>0.3 ? Math.sin(Date.now()*0.013)*P.dread+(Math.random()-0.5)*P.dread*0.5 : 0;
+}
+
+// ════════════════════════════════════════════
+//  LOOP
+// ════════════════════════════════════════════
+let running=false, lastT=0, elapsed=0;
+
+function loop(ts){
+  if(!running) return;
+  const dt=Math.min((ts-lastT)/1000, 0.05); lastT=ts; elapsed+=dt;
+  P.dread = Math.min(1, elapsed/180);
+  move(dt);
+  render();
+  document.getElementById('blood').style.opacity = Math.max(0,(P.dread-0.38)*1.3);
+  
+  // Realistic distance fog
+  const fogGrad = cx.createLinearGradient(0,0,0,H);
+  fogGrad.addColorStop(0,'rgba(0,0,0,0)');
+  fogGrad.addColorStop(1,`rgba(15,0,0,${0.4 + P.dread*0.3})`);
+  cx.fillStyle = fogGrad;
+  cx.fillRect(0,0,W,H);
+
+  requestAnimationFrame(loop);
+}
+
+function start(){
+  document.getElementById('overlay').style.display='none';
+  initAudio(); running=true; lastT=performance.now();
+  setTimeout(()=>document.getElementById('hint').style.opacity='0',6000);
+  
+  // Realistic distance fog
+  const fogGrad = cx.createLinearGradient(0,0,0,H);
+  fogGrad.addColorStop(0,'rgba(0,0,0,0)');
+  fogGrad.addColorStop(1,`rgba(15,0,0,${0.4 + P.dread*0.3})`);
+  cx.fillStyle = fogGrad;
+  cx.fillRect(0,0,W,H);
+
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
